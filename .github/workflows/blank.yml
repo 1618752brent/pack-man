@@ -1,0 +1,161 @@
+-- Simple Pac-Man game script
+
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+
+-- Config
+local MOVE_SPEED = 8
+local GRID_SIZE = 4  -- size of movement steps (like a grid)
+local PELLET_SCORE = 10
+
+-- Setup leaderstats for scoring
+Players.PlayerAdded:Connect(function(player)
+    local leaderstats = Instance.new("Folder")
+    leaderstats.Name = "leaderstats"
+    leaderstats.Parent = player
+    
+    local score = Instance.new("IntValue")
+    score.Name = "Score"
+    score.Value = 0
+    score.Parent = leaderstats
+end)
+
+-- Helper: Round position to nearest grid
+local function roundToGrid(pos)
+    return Vector3.new(
+        math.floor(pos.X / GRID_SIZE + 0.5) * GRID_SIZE,
+        pos.Y,
+        math.floor(pos.Z / GRID_SIZE + 0.5) * GRID_SIZE
+    )
+end
+
+-- Player Movement Logic (Grid-based)
+local function setupPlayerMovement(player)
+    local char = player.Character or player.CharacterAdded:Wait()
+    local humanoid = char:WaitForChild("Humanoid")
+    local hrp = char:WaitForChild("HumanoidRootPart")
+
+    -- Disable default controls
+    humanoid.WalkSpeed = 0
+
+    local moveDir = Vector3.new(0,0,0)
+    local inputQueue = {}
+
+    -- Listen for key input from the client (via RemoteEvent)
+    local ReplicatedStorage = game:GetService("ReplicatedStorage")
+    local moveEvent = ReplicatedStorage:WaitForChild("PacMoveEvent")
+
+    moveEvent.OnServerEvent:Connect(function(p, dir)
+        if p == player then
+            -- dir = "Up", "Down", "Left", "Right"
+            inputQueue[#inputQueue+1] = dir
+        end
+    end)
+
+    -- Movement update loop
+    spawn(function()
+        while char.Parent do
+            if #inputQueue > 0 then
+                local dir = inputQueue[1]
+                table.remove(inputQueue, 1)
+
+                local delta = Vector3.new(0,0,0)
+                if dir == "Up" then delta = Vector3.new(0, 0, -GRID_SIZE) end
+                if dir == "Down" then delta = Vector3.new(0, 0, GRID_SIZE) end
+                if dir == "Left" then delta = Vector3.new(-GRID_SIZE, 0, 0) end
+                if dir == "Right" then delta = Vector3.new(GRID_SIZE, 0, 0) end
+
+                local targetPos = hrp.Position + delta
+                targetPos = roundToGrid(targetPos)
+
+                -- Check collisions with walls
+                local ray = Ray.new(targetPos + Vector3.new(0,2,0), Vector3.new(0,-4,0))
+                local hit, hitPos = workspace:FindPartOnRay(ray)
+                if hit and hit.CanCollide and hit.Name == "Wall" then
+                    -- Blocked by wall, ignore movement
+                else
+                    hrp.CFrame = CFrame.new(targetPos.X, hrp.Position.Y, targetPos.Z)
+                end
+            end
+            wait(0.3)  -- movement delay for grid effect
+        end
+    end)
+end
+
+-- Pellet Collection
+local function checkPelletCollection(player)
+    local char = player.Character
+    if not char then return end
+    local hrp = char:FindFirstChild("HumanoidRootPart")
+    if not hrp then return end
+
+    for _, pellet in pairs(workspace.Pellets:GetChildren()) do
+        if pellet.Name == "Pellet" and (pellet.Position - hrp.Position).Magnitude < 3 then
+            pellet:Destroy()
+            local score = player.leaderstats and player.leaderstats:FindFirstChild("Score")
+            if score then
+                score.Value = score.Value + PELLET_SCORE
+            end
+        end
+    end
+end
+
+-- Simple ghost chasing player
+local Ghost = workspace:WaitForChild("Ghost")
+local GhostSpeed = 6
+
+local function ghostChasePlayer(player)
+    local char = player.Character
+    if not char then return end
+    local hrp = char:FindFirstChild("HumanoidRootPart")
+    local ghostHRP = Ghost:FindFirstChild("HumanoidRootPart") or Ghost
+
+    if not hrp or not ghostHRP then return end
+
+    RunService.Heartbeat:Connect(function()
+        if not player.Character or not player.Character.Parent then return end
+
+        -- Move ghost towards player smoothly
+        local dir = (hrp.Position - ghostHRP.Position).Unit
+        local newPos = ghostHRP.Position + dir * GhostSpeed * RunService.Heartbeat:Wait()
+        Ghost.CFrame = CFrame.new(newPos)
+
+        -- Check collision (game over)
+        if (hrp.Position - newPos).Magnitude < 3 then
+            -- Respawn player and reset score
+            player:LoadCharacter()
+            if player.leaderstats then
+                local score = player.leaderstats:FindFirstChild("Score")
+                if score then
+                    score.Value = 0
+                end
+            end
+            Ghost.CFrame = CFrame.new(0, Ghost.Position.Y, 0) -- reset ghost position
+        end
+    end)
+end
+
+-- Connect player added
+Players.PlayerAdded:Connect(function(player)
+    player.CharacterAdded:Connect(function(char)
+        wait(1)
+        setupPlayerMovement(player)
+        ghostChasePlayer(player)
+        -- Check pellets every second
+        spawn(function()
+            while char.Parent do
+                checkPelletCollection(player)
+                wait(1)
+            end
+        end)
+    end)
+end)
+
+-- RemoteEvent for movement commands
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local moveEvent = Instance.new("RemoteEvent")
+moveEvent.Name = "PacMoveEvent"
+moveEvent.Parent = ReplicatedStorage
+
+
+          echo test, and deploy your project.
